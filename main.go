@@ -268,6 +268,21 @@ func unauthorizedAPI(c *gin.Context) {
 	c.Abort()
 }
 
+type bodyLogWriter struct {
+	gin.ResponseWriter
+	body bytes.Buffer
+}
+
+func (w *bodyLogWriter) Write(b []byte) (int, error) {
+	w.body.Write(b)
+	return w.ResponseWriter.Write(b)
+}
+
+func (w *bodyLogWriter) WriteString(s string) (int, error) {
+	w.body.WriteString(s)
+	return w.ResponseWriter.WriteString(s)
+}
+
 func requireAuth() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		path := c.Request.URL.Path
@@ -346,6 +361,16 @@ func main() {
 
 	// Configurar Gin
 	router := gin.Default()
+
+	// Registra en el log el motivo de cualquier respuesta 5xx
+	router.Use(func(c *gin.Context) {
+		bw := &bodyLogWriter{ResponseWriter: c.Writer}
+		c.Writer = bw
+		c.Next()
+		if c.Writer.Status() >= 500 {
+			log.Printf("ERROR %d en %s %s: %s", c.Writer.Status(), c.Request.Method, c.Request.URL.Path, bw.body.String())
+		}
+	})
 
 	router.LoadHTMLGlob("templates/*")
 	router.Static("/static", "./static")
@@ -472,7 +497,10 @@ func main() {
 
 		note.Date = date
 		note.Content = input.Content
-		db.Save(&note)
+		if err := db.Save(&note).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
 
 		c.JSON(http.StatusOK, note)
 	})
@@ -540,7 +568,10 @@ func main() {
 
 		note.Date = date
 		note.Content = input.Content
-		db.Save(&note)
+		if err := db.Save(&note).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
 
 		c.JSON(http.StatusOK, note)
 	})
@@ -1100,12 +1131,15 @@ func main() {
 			return
 		}
 
-		db.Model(&dividend).Updates(map[string]interface{}{
+		if err := db.Model(&dividend).Updates(map[string]interface{}{
 			"ticker_id": input.TickerID,
 			"date":      date.UTC(),
 			"amount":    input.Amount,
 			"notes":     input.Notes,
-		})
+		}).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
 
 		var ticker Ticker
 		db.First(&ticker, input.TickerID)
@@ -1367,7 +1401,10 @@ func main() {
 			var group TickerGroup
 			if db.Where("name = ?", newGroupName).First(&group).Error != nil {
 				group = TickerGroup{Name: newGroupName}
-				db.Create(&group)
+				if err := db.Create(&group).Error; err != nil {
+					c.String(http.StatusInternalServerError, "No se pudo crear el grupo: "+err.Error())
+					return
+				}
 			}
 			newTicker.GroupID = &group.ID
 		} else if groupIDStr != "" && groupIDStr != "0" {
@@ -1376,7 +1413,10 @@ func main() {
 			newTicker.GroupID = &ugid
 		}
 
-		db.Create(&newTicker)
+		if err := db.Create(&newTicker).Error; err != nil {
+			c.String(http.StatusInternalServerError, "No se pudo crear el ticker: "+err.Error())
+			return
+		}
 
 		log.Printf("Nuevo ticker creado: %s", name)
 		c.Redirect(http.StatusFound, "/precios")
@@ -1422,7 +1462,10 @@ func main() {
 			var group TickerGroup
 			if db.Where("name = ?", newGroupName).First(&group).Error != nil {
 				group = TickerGroup{Name: newGroupName}
-				db.Create(&group)
+				if err := db.Create(&group).Error; err != nil {
+					c.String(http.StatusInternalServerError, "No se pudo crear el grupo: "+err.Error())
+					return
+				}
 			}
 			gidPtr = &group.ID
 		} else if groupIDStr != "" {
@@ -1438,14 +1481,17 @@ func main() {
 		}
 
 		// Actualizar campos usando Select para incluir campos vacíos
-		db.Model(&ticker).Select("Name", "CurrentPrice", "YahooFinanceTicker", "YahooEur", "GroupID", "Active").Updates(Ticker{
+		if err := db.Model(&ticker).Select("Name", "CurrentPrice", "YahooFinanceTicker", "YahooEur", "GroupID", "Active").Updates(Ticker{
 			Name:               name,
 			CurrentPrice:       price,
 			YahooFinanceTicker: yahooTicker,
 			YahooEur:           yahooEur,
 			GroupID:            gidPtr,
 			Active:             active,
-		})
+		}).Error; err != nil {
+			c.String(http.StatusInternalServerError, "No se pudo actualizar el ticker: "+err.Error())
+			return
+		}
 
 		log.Printf("Ticker %d actualizado: %s", id, name)
 		c.Redirect(http.StatusFound, "/precios")
@@ -1471,7 +1517,10 @@ func main() {
 			return
 		}
 
-		db.Delete(&Ticker{}, id)
+		if err := db.Delete(&Ticker{}, id).Error; err != nil {
+			c.String(http.StatusInternalServerError, "No se pudo eliminar el ticker: "+err.Error())
+			return
+		}
 		log.Printf("Ticker %d eliminado", id)
 		c.Redirect(http.StatusFound, "/precios")
 	})
@@ -1488,7 +1537,10 @@ func main() {
 		}
 
 		ticker.Active = !ticker.Active
-		db.Save(&ticker)
+		if err := db.Save(&ticker).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
 
 		c.JSON(http.StatusOK, gin.H{"success": true, "active": ticker.Active})
 	})
@@ -1752,7 +1804,11 @@ func main() {
 			PurchasePrice: purchasePrice,
 			OperationCost: operationCost,
 		}
-		db.Create(&newInvestment)
+		if err := db.Create(&newInvestment).Error; err != nil {
+			log.Printf("Error al registrar compra para ticker ID %d: %v", tickerID, err)
+			c.String(http.StatusInternalServerError, "No se pudo registrar la compra: "+err.Error())
+			return
+		}
 
 		log.Printf("Nueva compra registrada para ticker ID %d", tickerID)
 		c.Redirect(http.StatusFound, redirectTo)
@@ -1826,7 +1882,10 @@ func main() {
 			SalePrice:     salePrice,
 			OperationCost: operationCost,
 		}
-		db.Create(&newSale)
+		if err := db.Create(&newSale).Error; err != nil {
+			c.String(http.StatusInternalServerError, "No se pudo registrar la venta: "+err.Error())
+			return
+		}
 
 		log.Printf("Nueva venta registrada para ticker ID %d", tickerID)
 		c.Redirect(http.StatusFound, redirectTo)
@@ -1846,7 +1905,10 @@ func main() {
 			return
 		}
 
-		db.Delete(&Sale{}, id)
+		if err := db.Delete(&Sale{}, id).Error; err != nil {
+			c.String(http.StatusInternalServerError, "No se pudo eliminar la venta: "+err.Error())
+			return
+		}
 
 		log.Printf("Registro de venta con ID %d marcado como eliminado", id)
 		c.Redirect(http.StatusFound, redirectTo)
@@ -2023,13 +2085,16 @@ func main() {
 		purchaseDate = purchaseDate.UTC()
 
 		// Actualizar el registro
-		db.Model(&investment).Updates(map[string]interface{}{
+		if err := db.Model(&investment).Updates(map[string]interface{}{
 			"ticker_id":      tickerID,
 			"purchase_date":  purchaseDate,
 			"shares":         shares,
 			"purchase_price": purchasePrice,
 			"operation_cost": operationCost,
-		})
+		}).Error; err != nil {
+			c.String(http.StatusInternalServerError, "No se pudo actualizar la compra: "+err.Error())
+			return
+		}
 
 		log.Printf("Registro de compra con ID %d actualizado", id)
 		c.Redirect(http.StatusFound, "/compras")
@@ -2071,13 +2136,16 @@ func main() {
 		purchaseDate = purchaseDate.UTC()
 
 		// Actualizar el registro
-		db.Model(&investment).Updates(map[string]interface{}{
+		if err := db.Model(&investment).Updates(map[string]interface{}{
 			"ticker_id":      input.TickerID,
 			"purchase_date":  purchaseDate,
 			"shares":         input.Shares,
 			"purchase_price": input.PurchasePrice,
 			"operation_cost": input.OperationCost,
-		})
+		}).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
 
 		// Obtener el ticker actualizado para devolver los datos completos
 		var ticker Ticker
@@ -2165,13 +2233,16 @@ func main() {
 		saleDate = saleDate.UTC()
 
 		// Actualizar el registro
-		db.Model(&sale).Updates(map[string]interface{}{
+		if err := db.Model(&sale).Updates(map[string]interface{}{
 			"ticker_id":      input.TickerID,
 			"sale_date":      saleDate,
 			"shares":         input.Shares,
 			"sale_price":     input.SalePrice,
 			"operation_cost": input.OperationCost,
-		})
+		}).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
 
 		// Obtener el ticker actualizado
 		var ticker Ticker
@@ -2293,7 +2364,10 @@ func main() {
 		}
 
 		// GORM usa borrado suave (soft delete) porque gorm.Model tiene el campo DeletedAt
-		db.Delete(&Investment{}, id)
+		if err := db.Delete(&Investment{}, id).Error; err != nil {
+			c.String(http.StatusInternalServerError, "No se pudo eliminar la compra: "+err.Error())
+			return
+		}
 
 		log.Printf("Registro de compra con ID %d marcado como eliminado", id)
 		c.Redirect(http.StatusFound, redirectTo)
