@@ -60,5 +60,5 @@ Disponible en **http://localhost:8081**.
 
 ## Notas
 
-- Las migraciones de base de datos se ejecutan automáticamente al arrancar.
+- La aplicación no ejecuta migraciones al arrancar; los cambios de esquema se aplican manualmente en la base de datos.
 - El `Dockerfile` es multi-stage (Go 1.25 sobre Alpine); el binario se compila con `CGO_ENABLED=0`.

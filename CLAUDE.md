@@ -26,7 +26,7 @@ The server starts on `http://localhost:8080` by default (override with `PORT` en
 ### Structure
 
 - **`main.go`** (~2,900 lines) — single-file monolith: all GORM models, Gin routes, and business logic live here
-- **`notes_model.go`** — `Note` and `TickerNote` models and their migrations
+- **`notes_model.go`** — `Note` and `TickerNote` models
 - **`templates/`** — 10 server-rendered Go HTML templates (header.html is a partial included by all pages; login.html is the authentication page)
 - **`static/`** — CSS, vanilla JS, and images; Tailwind + Flowbite via CDN
 
@@ -39,8 +39,7 @@ The server starts on `http://localhost:8080` by default (override with `PORT` en
 | `Sale` | Sell transaction (date, shares, price) |
 | `PriceHistory` | Historical price snapshots grouped by `SnapshotID` |
 | `TickerGroup` | Category labels for tickers |
-| `Note` / `TickerNote` | User annotations |
-| `Migration` | Tracks which schema migrations have run |
+| `Note` / `TickerNote` | User annotations |
 
 ### Core calculation: `getInvestmentData()`
 
@@ -80,7 +79,7 @@ Database is Azure SQL Server (`gorm.io/driver/sqlserver`, pure Go, no C compiler
 
 ## Database migrations
 
-Migrations run automatically on startup via the `runMigrations()` function. They are tracked in a `migrations` table. To add a migration, append a new entry to the migrations slice with a unique name and raw SQL.
+There is no automatic migration system. The app does not create or alter the schema on startup; schema changes are applied manually (SQL run directly against the Azure SQL database).
 
 ## API specification
 
